@@ -27,9 +27,16 @@ type RoutingRule struct {
 	Name     string       `json:"name"`
 	Route    string       `json:"route"`
 	Command  string       `json:"command,omitempty"`
+	Agent    string       `json:"agent,omitempty"` // llm_agents entry; only with route llm
 	Disabled bool         `json:"disabled,omitzero"`
 	Match    RoutingMatch `json:"match"`
 }
+
+var agentName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// ValidAgentName reports whether name may identify an llm_agents entry.
+func ValidAgentName(name string) bool { return agentName.MatchString(name) }
+
 type RoutingMatch struct {
 	WakeWords         []string   `json:"wake_words,omitempty"`
 	ContainsAny       []string   `json:"contains_any,omitempty"`
@@ -58,15 +65,16 @@ type RouteDecision struct {
 	Route    string `json:"route"`
 	Command  string `json:"command,omitempty"`
 	Rule     string `json:"rule,omitempty"`
+	Agent    string `json:"agent,omitempty"`
 	Source   string `json:"source"`
 }
 type compiledRule struct {
-	musicFromSite        bool // Only the unchanged shipped rule uses semantic music negation.
-	name, route, command string
-	wakewordTags         []string
-	any, none, prefix    []string
-	groups               [][]string
-	regex                *regexp.Regexp
+	musicFromSite              bool // Only the unchanged shipped rule uses semantic music negation.
+	name, route, command, agent string
+	wakewordTags               []string
+	any, none, prefix          []string
+	groups                     [][]string
+	regex                      *regexp.Regexp
 }
 
 type wakewordTagKey struct{}
@@ -225,7 +233,15 @@ func CompileRouting(cfg RoutingConfig) (*RoutingPolicy, error) {
 		if len(m.WakeWords) == 0 && len(m.ContainsAny) == 0 && len(m.ContainsAllGroups) == 0 && len(m.StartsWithAny) == 0 && m.Regex == "" {
 			return fail("at least one positive condition is required")
 		}
-		r := compiledRule{name: rule.Name, route: rule.Route, command: rule.Command}
+		if rule.Agent != "" {
+			if rule.Route != "llm" {
+				return fail("agent requires route llm")
+			}
+			if !ValidAgentName(rule.Agent) {
+				return fail("invalid agent name")
+			}
+		}
+		r := compiledRule{name: rule.Name, route: rule.Route, command: rule.Command, agent: rule.Agent}
 		for _, word := range m.WakeWords {
 			if strings.TrimSpace(word) == "" {
 				return fail("wake_words has an empty ID")
@@ -322,7 +338,7 @@ func (p *RoutingPolicy) match(text, wakewordTag string) (RouteDecision, bool) {
 		if r.regex != nil && !r.regex.MatchString(text) {
 			continue
 		}
-		return RouteDecision{Route: r.route, Command: r.command, Rule: r.name, Source: "rule"}, true
+		return RouteDecision{Route: r.route, Command: r.command, Agent: r.agent, Rule: r.name, Source: "rule"}, true
 	}
 	return RouteDecision{}, false
 }
