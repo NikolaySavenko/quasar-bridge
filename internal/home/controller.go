@@ -41,7 +41,7 @@ type Entity struct {
 	ID      string   `json:"entity_id"`
 	Name    string   `json:"friendly_name"`
 	State   string   `json:"state"`
-	Area    string   `json:"area"`
+	Area    string   `json:"area_id"`
 	Aliases []string `json:"aliases"`
 	Members []string `json:"member_entity_ids,omitempty"`
 }
@@ -78,7 +78,7 @@ func (c *Controller) Entities(ctx context.Context) ([]Entity, error) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			raw, err := c.Tools.Call(ctx, "ha_search", map[string]any{"domain_filter": domain, "limit": 200, "offset": offset, "include_hidden": false, "result_fields": []string{"entity_id", "friendly_name", "state", "area", "aliases", "member_entity_ids"}})
+			raw, err := c.Tools.Call(ctx, "ha_search", map[string]any{"domain_filter": domain, "limit": 200, "offset": offset, "include_hidden": false, "result_fields": []string{"entity_id", "friendly_name", "state", "area_id", "aliases", "member_entity_ids"}})
 			if err != nil {
 				return nil, err
 			}
@@ -110,7 +110,62 @@ func (c *Controller) Entities(ctx context.Context) ([]Entity, error) {
 			offset = result.NextOffset
 		}
 	}
+	needsAreas := false
+	for _, e := range entities {
+		if e.Area != "" {
+			needsAreas = true
+			break
+		}
+	}
+	if needsAreas {
+		names := c.areaNames(ctx)
+		for i := range entities {
+			if name, ok := names[entities[i].Area]; ok {
+				entities[i].Area = name
+			}
+		}
+	}
 	return entities, nil
+}
+
+// areaNames maps ha-mcp 10.x area_id slugs to display names so room matching
+// keeps working. It is best-effort: on any failure it returns nil and the
+// slugs stay in place.
+func (c *Controller) areaNames(ctx context.Context) map[string]string {
+	raw, err := c.Tools.Call(ctx, "ha_list_floors_areas", map[string]any{})
+	if err != nil {
+		return nil
+	}
+	var result struct {
+		Success bool `json:"success"`
+		Floors  []struct {
+			Areas []struct {
+				AreaID string `json:"area_id"`
+				Name   string `json:"name"`
+			} `json:"areas"`
+		} `json:"floors"`
+		UnassignedAreas []struct {
+			AreaID string `json:"area_id"`
+			Name   string `json:"name"`
+		} `json:"unassigned_areas"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || !result.Success {
+		return nil
+	}
+	names := map[string]string{}
+	for _, floor := range result.Floors {
+		for _, a := range floor.Areas {
+			if a.AreaID != "" && a.Name != "" {
+				names[a.AreaID] = a.Name
+			}
+		}
+	}
+	for _, a := range result.UnassignedAreas {
+		if a.AreaID != "" && a.Name != "" {
+			names[a.AreaID] = a.Name
+		}
+	}
+	return names
 }
 
 func (c *Controller) Handle(ctx context.Context, text string) (string, error) {

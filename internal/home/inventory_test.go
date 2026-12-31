@@ -46,10 +46,15 @@ func sensorInventoryPage(t *testing.T, entities []Entity, args map[string]any) (
 func TestEntitiesReadsAll2785Sensors(t *testing.T) {
 	fixture := largeSensorInventory()
 	c := Controller{Domains: []string{"sensor"}, Tools: toolFunc(func(_ context.Context, name string, args map[string]any) (jsontext.Value, error) {
-		if name != "ha_search" {
-			t.Fatalf("unexpected tool: %s", name)
+		switch name {
+		case "ha_search":
+			return sensorInventoryPage(t, fixture, args)
+		case "ha_list_floors_areas":
+			return json.Marshal(map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}})
+		default:
+			t.Errorf("unexpected tool: %s", name)
+			return nil, errors.New("unexpected tool")
 		}
-		return sensorInventoryPage(t, fixture, args)
 	})}
 	entities, err := c.Entities(t.Context())
 	if err != nil {
@@ -82,6 +87,8 @@ func TestHomeQuestionScopesAndChecksExposureAfterLargeInventory(t *testing.T) {
 			}
 			exposureChecks.Add(1)
 			return json.Marshal(map[string]any{"exposed_to": map[string]any{"conversation": id == "sensor.fixture_2401"}})
+		case "ha_list_floors_areas":
+			return json.Marshal(map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}})
 		default:
 			t.Errorf("unexpected tool, including physical action: %s", name)
 			return nil, errors.New("unexpected tool")
@@ -145,6 +152,8 @@ func TestHomeRejectsIncompleteInventoryBeforePlanning(t *testing.T) {
 				case "ha_call_service":
 					actions++
 					return json.Marshal(map[string]any{"success": true})
+				case "ha_list_floors_areas":
+					return json.Marshal(map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}})
 				default:
 					return nil, errors.New("unexpected tool")
 				}
@@ -208,6 +217,8 @@ func TestHomeAppliesEntityLimitToExposedRoomInventory(t *testing.T) {
 					return sensorInventoryPage(t, entities, args)
 				case "ha_get_entity_exposure":
 					return json.Marshal(map[string]any{"exposed_to": map[string]any{"conversation": exposed[args["entity_id"].(string)]}})
+				case "ha_list_floors_areas":
+					return json.Marshal(map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}})
 				default:
 					t.Errorf("unexpected tool, including physical action: %s", name)
 					return nil, errors.New("unexpected tool")

@@ -58,6 +58,8 @@ func TestQueryHomeConfirmationKeepsDialogContext(t *testing.T) {
 					value = map[string]any{"success": true}
 				case "ha_get_state":
 					value = map[string]any{"data": map[string]any{"state": "on"}}
+				case "ha_list_floors_areas":
+					value = map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}}
 				default:
 					t.Errorf("unexpected tool %q", name)
 				}

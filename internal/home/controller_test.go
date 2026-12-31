@@ -61,6 +61,8 @@ func TestHomeClarificationPrefersTheNewRoom(t *testing.T) {
 				t.Error("previous room captured a new explicit room", args)
 			}
 			return json.Marshal(map[string]any{"exposed_to": map[string]any{"conversation": true}})
+		case "ha_list_floors_areas":
+			return json.Marshal(map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}})
 		default:
 			t.Fatalf("read-only followup called %q", name)
 			return nil, nil
@@ -94,6 +96,8 @@ func TestExplicitRoomsOverridePreviousRoom(t *testing.T) {
 			return json.Marshal(map[string]any{"entities": []Entity{}, "has_more": false})
 		case "ha_get_entity_exposure":
 			return json.Marshal(map[string]any{"exposed_to": map[string]any{"conversation": true}})
+		case "ha_list_floors_areas":
+			return json.Marshal(map[string]any{"success": true, "floor_count": 0, "area_count": 0, "unassigned_count": 0, "floors": []any{}, "unassigned_areas": []any{}})
 		default:
 			t.Fatalf("unexpected tool %q", name)
 			return nil, nil
@@ -122,7 +126,7 @@ func (f *homeFixture) Call(ctx context.Context, name string, args map[string]any
 	case "ha_get_skill_guide":
 		value = map[string]any{"success": true, "content": "fixture"}
 	case "ha_search":
-		value = map[string]any{"entities": []any{map[string]any{"entity_id": "light.office", "friendly_name": "Свет в кабинете", "state": f.state, "area": "Кабинет"}}, "has_more": false}
+		value = map[string]any{"entities": []any{map[string]any{"entity_id": "light.office", "friendly_name": "Свет в кабинете", "state": f.state, "area_id": "kabinet"}}, "has_more": false}
 	case "ha_call_service":
 		f.actions++
 		if args["entity_id"] != "light.office" || args["domain"] != "light" || args["service"] != "turn_on" {
@@ -136,6 +140,11 @@ func (f *homeFixture) Call(ctx context.Context, name string, args map[string]any
 		value = map[string]any{"success": true, "exposed_to": map[string]any{"conversation": !f.notExposed}}
 	case "ha_get_state":
 		value = map[string]any{"data": map[string]any{"entity_id": "light.office", "state": f.state}}
+	case "ha_list_floors_areas":
+		value = map[string]any{"success": true, "floor_count": 0, "area_count": 2, "unassigned_count": 2, "floors": []any{}, "unassigned_areas": []any{
+			map[string]any{"aliases": []string{}, "area_id": "kabinet", "floor_id": nil, "name": "Кабинет"},
+			map[string]any{"aliases": []string{}, "area_id": "spalnya", "floor_id": nil, "name": "Спальня"},
+		}}
 	default:
 		panic("unexpected tool")
 	}
@@ -354,6 +363,8 @@ func TestClimateStartAndTemperaturePlan(t *testing.T) {
 					return jsontext.Value(`{"success":true}`), nil
 				case "ha_get_state":
 					return jsontext.Value(`{"data":{"state":"cool"}}`), nil
+				case "ha_list_floors_areas":
+					return jsontext.Value(`{"success":true,"floor_count":0,"area_count":0,"unassigned_count":0,"floors":[],"unassigned_areas":[]}`), nil
 				default:
 					t.Fatalf("unexpected tool %q", name)
 					return nil, nil
