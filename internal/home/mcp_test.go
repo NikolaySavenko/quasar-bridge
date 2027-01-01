@@ -84,3 +84,75 @@ func TestMCPAllowsConcurrentIndependentReads(t *testing.T) {
 	close(release)
 	wg.Wait()
 }
+
+func TestMCPRetriesTransientFlakinessWithFreshSession(t *testing.T) {
+	delay := mcpRetryDelay
+	mcpRetryDelay = 5 * time.Millisecond
+	defer func() { mcpRetryDelay = delay }()
+	var mu sync.Mutex
+	flakyCalls, initializeCount := 0, 0
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.UnmarshalRead(r.Body, &b)
+		var firstFlaky bool
+		mu.Lock()
+		if b.Method == "initialize" {
+			initializeCount++
+		} else {
+			flakyCalls++
+			firstFlaky = flakyCalls == 1
+		}
+		mu.Unlock()
+		if b.Method != "initialize" && firstFlaky {
+			// HA endpoint dropping the request: HTTP 200 with an empty body.
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if b.Method == "initialize" {
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-03-26"}}`, b.ID)
+			return
+		}
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"structuredContent":{"data":{"entity_id":"light.office","state":"on"}},"isError":false}}`, b.ID)
+	}))
+	defer s.Close()
+	c := MCP{URL: s.URL}
+	got, err := c.Call(t.Context(), "ha_get_state", map[string]any{"entity_id": "light.office"})
+	if err != nil || string(got) != `{"data":{"entity_id":"light.office","state":"on"}}` {
+		t.Fatalf("result=%s err=%v", got, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if initializeCount != 2 {
+		t.Fatalf("initialize count = %d, want 2 (fresh session on retry)", initializeCount)
+	}
+}
+
+func TestMCPDoesNotRetryProtocolFailures(t *testing.T) {
+	var toolCalls int
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			ID     int64  `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.UnmarshalRead(r.Body, &b)
+		if b.Method != "initialize" {
+			toolCalls++
+		}
+		if b.Method == "initialize" {
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-03-26"}}`, b.ID)
+			return
+		}
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"isError":true,"content":[{"type":"text","text":"no such light"}]}}`, b.ID)
+	}))
+	defer s.Close()
+	c := MCP{URL: s.URL}
+	if _, err := c.Call(t.Context(), "ha_call_service", nil); err == nil {
+		t.Fatal("tool error treated as success")
+	}
+	if toolCalls != 1 {
+		t.Fatalf("tool calls = %d, want 1 (no retry for protocol-level failures)", toolCalls)
+	}
+}

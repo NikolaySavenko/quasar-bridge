@@ -34,22 +34,101 @@ type rpcResponse struct {
 	} `json:"error"`
 }
 
+// The HA-side MCP endpoint (ha-mcp, often running inside a loaded HA core)
+// intermittently drops requests: connection errors, HTTP 200 with an empty
+// body, SSE streams without a matching frame, or 404s after a session loss.
+// Those transport-level failures are safe to retry once after a fresh
+// initialize. Protocol-level failures (tool error, malformed result,
+// structured failure) must surface immediately instead of re-running an
+// action.
+var (
+	errTransportFailed    = errors.New("Home Assistant transport failed")
+	errNoMatchingSSE      = errors.New("Home Assistant returned no matching SSE response")
+	errInvalidJSON        = errors.New("invalid Home Assistant JSON response")
+	errNoStructuredResult = errors.New("Home Assistant returned no structured result")
+)
+
+type httpStatusError struct{ code int }
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("Home Assistant HTTP %d", e.code) }
+
+func isTransientMCPError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, errTransportFailed) ||
+		errors.Is(err, errNoMatchingSSE) ||
+		errors.Is(err, errInvalidJSON) {
+		return true
+	}
+	var status httpStatusError
+	if errors.As(err, &status) {
+		return status.code == http.StatusNotFound ||
+			status.code == http.StatusRequestTimeout ||
+			status.code == http.StatusTooManyRequests ||
+			status.code >= http.StatusInternalServerError
+	}
+	return false
+}
+
+const (
+	mcpRequestTimeout = 30 * time.Second
+	mcpMaxAttempts    = 2
+)
+
+var mcpRetryDelay = 1500 * time.Millisecond
+
 func (c *MCP) Call(ctx context.Context, name string, args map[string]any) (jsontext.Value, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	var lastErr error
+	for attempt := 1; attempt <= mcpMaxAttempts; attempt++ {
+		if attempt > 1 {
+			c.resetSession()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(mcpRetryDelay):
+			}
+		}
+		raw, err := c.callOnce(ctx, name, args)
+		if err == nil {
+			return toolResult(name, raw)
+		}
+		lastErr = err
+		if ctx.Err() != nil || !isTransientMCPError(err) {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+// resetSession drops the remembered MCP session so the next call
+// re-initializes against a possibly restarted HA-side endpoint.
+func (c *MCP) resetSession() {
+	c.mu.Lock()
+	c.initialized = false
+	c.mu.Unlock()
+	c.sessionMu.Lock()
+	c.session = ""
+	c.sessionMu.Unlock()
+}
+
+func (c *MCP) callOnce(ctx context.Context, name string, args map[string]any) (jsontext.Value, error) {
+	rctx, cancel := context.WithTimeout(ctx, mcpRequestTimeout)
 	defer cancel()
 	c.mu.Lock()
 	if !c.initialized {
-		if _, err := c.request(ctx, "initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "quasar-bridge", "version": "0.1"}}); err != nil {
+		if _, err := c.request(rctx, "initialize", map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "quasar-bridge", "version": "0.1"}}); err != nil {
 			c.mu.Unlock()
 			return nil, err
 		}
 		c.initialized = true
 	}
 	c.mu.Unlock()
-	raw, err := c.request(ctx, "tools/call", map[string]any{"name": name, "arguments": args})
-	if err != nil {
-		return nil, err
-	}
+	return c.request(rctx, "tools/call", map[string]any{"name": name, "arguments": args})
+}
+
+func toolResult(name string, raw jsontext.Value) (jsontext.Value, error) {
 	var result struct {
 		IsError    bool           `json:"isError"`
 		Structured jsontext.Value `json:"structuredContent"`
@@ -74,7 +153,7 @@ func (c *MCP) Call(ctx context.Context, name string, args map[string]any) (jsont
 		}
 	}
 	if len(data) == 0 {
-		return nil, errors.New("Home Assistant returned no structured result")
+		return nil, errNoStructuredResult
 	}
 	var outcome struct {
 		Success *bool `json:"success"`
@@ -113,11 +192,11 @@ func (c *MCP) request(ctx context.Context, method string, params any) (jsontext.
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, errors.New("Home Assistant transport failed")
+		return nil, errTransportFailed
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Home Assistant HTTP %d", resp.StatusCode)
+		return nil, httpStatusError{code: resp.StatusCode}
 	}
 	if session := resp.Header.Get("Mcp-Session-Id"); session != "" {
 		c.sessionMu.Lock()
@@ -137,11 +216,11 @@ func (c *MCP) request(ctx context.Context, method string, params any) (jsontext.
 			}
 		}
 		if !found {
-			return nil, errors.New("Home Assistant returned no matching SSE response")
+			return nil, errNoMatchingSSE
 		}
 	} else {
 		if err := json.UnmarshalRead(io.LimitReader(resp.Body, 8<<20), &result); err != nil {
-			return nil, errors.New("invalid Home Assistant JSON response")
+			return nil, errInvalidJSON
 		}
 	}
 	if result.ID != id {
