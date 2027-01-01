@@ -141,6 +141,19 @@ func toolResult(name string, raw jsontext.Value) (jsontext.Value, error) {
 		return nil, errors.New("invalid Home Assistant tool response")
 	}
 	if result.IsError {
+		var detail []string
+		for _, item := range result.Content {
+			if item.Type == "text" && strings.TrimSpace(item.Text) != "" {
+				detail = append(detail, strings.TrimSpace(item.Text))
+			}
+		}
+		joined := strings.Join(detail, " ")
+		if len(joined) > 512 {
+			joined = joined[:512] + "…"
+		}
+		if joined != "" {
+			return nil, fmt.Errorf("Home Assistant tool %s failed: %s", name, joined)
+		}
 		return nil, fmt.Errorf("Home Assistant tool %s failed", name)
 	}
 	data := result.Structured

@@ -31,6 +31,7 @@ type Controller struct {
 	guideMu      sync.Mutex
 	guidesLoaded bool
 	exposures    map[string]exposureEntry
+	bps          bpsState
 }
 type exposureEntry struct {
 	value   bool
@@ -341,10 +342,14 @@ func (c *Controller) HandleDialogue(ctx context.Context, text string, history []
 			return "", errors.New("home target is not exposed to Assist")
 		}
 	}
+	ack := c.loadBpsKey(ctx)
 	allConfirmed := true
 	for _, a := range plan.Actions {
-		_, err := c.Tools.Call(ctx, "ha_call_service", map[string]any{"domain": a.Domain, "service": a.Service, "entity_id": a.EntityID, "data": a.Data, "wait": true})
-		if err != nil {
+		args := map[string]any{"domain": a.Domain, "service": a.Service, "entity_id": a.EntityID, "data": a.Data, "wait": true}
+		if ack != "" {
+			args["BestPracticeKey"] = ack
+		}
+		if err := c.callService(ctx, args); err != nil {
 			return "", fmt.Errorf("home action failed; no cloud retry: %w", err)
 		}
 		raw, err := c.Tools.Call(ctx, "ha_get_state", map[string]any{"entity_id": a.EntityID, "fields": []string{"entity_id", "state", "attributes"}})
