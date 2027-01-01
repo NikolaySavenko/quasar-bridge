@@ -169,3 +169,18 @@ func TestDirectFallsBackToPlannerWhenTheIndexIsNotEnough(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectCommandSendsBpsKey(t *testing.T) {
+	f := &bpsFixture{guideQueue: []string{bpsTestKeyA}, acceptKey: bpsTestKeyA, state: "off"}
+	c := &Controller{Tools: f, Direct: true, Planner: plannerFunc(func(context.Context, []llm.Message, bool) (string, error) {
+		t.Error("planner called for an exact name")
+		return "", nil
+	})}
+	c.setNameIndex([]Entity{{ID: "light.office", Name: "Свет в кабинете", State: "off"}})
+	if _, err := c.Handle(t.Context(), "Включи свет в кабинете"); err != nil {
+		t.Fatal(err)
+	}
+	if f.actions != 1 || f.lastService != bpsTestKeyA {
+		t.Fatalf("actions=%d key=%q", f.actions, f.lastService)
+	}
+}

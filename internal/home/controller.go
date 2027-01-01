@@ -35,6 +35,7 @@ type Controller struct {
 	guidesLoaded bool
 	exposures    map[string]exposureEntry
 	names        nameIndex
+	bps          bpsState
 }
 type exposureEntry struct {
 	value   bool
@@ -375,13 +376,17 @@ func (c *Controller) execute(ctx context.Context, plan Plan, known map[string]En
 			return "", errNotExposed
 		}
 	}
+	ack := c.loadBpsKey(ctx)
 	allConfirmed := true
 	for _, a := range plan.Actions {
 		// ha-mcp's wait watches entity state; climate.set_temperature usually keeps
 		// state unchanged (e.g. "heat"), so waiting for state change would time out.
 		onOff := (a.Service == "turn_on" || a.Service == "turn_off") && (a.Domain == "light" || a.Domain == "switch" || a.Domain == "fan")
-		_, err := c.Tools.Call(ctx, "ha_call_service", map[string]any{"domain": a.Domain, "service": a.Service, "entity_id": a.EntityID, "data": a.Data, "wait": onOff})
-		if err != nil {
+		args := map[string]any{"domain": a.Domain, "service": a.Service, "entity_id": a.EntityID, "data": a.Data, "wait": onOff}
+		if ack != "" {
+			args["BestPracticeKey"] = ack
+		}
+		if err := c.callService(ctx, args); err != nil {
 			return "", fmt.Errorf("home action failed; no cloud retry: %w", err)
 		}
 		var result struct {
