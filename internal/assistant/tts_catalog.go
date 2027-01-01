@@ -3,6 +3,7 @@ package assistant
 import (
 	"encoding/json/v2"
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -22,6 +23,11 @@ var ttsVoiceCatalog = []ttsCatalogEntry{
 	{ID: "kostya", Name: "Костя"},
 	{ID: "oksana", Name: "Оксана"},
 	{ID: "omazh", Name: "Омаж"},
+}
+
+// KnownVoice reports whether id is exactly a voice ID from the catalog.
+func KnownVoice(id string) bool {
+	return slices.ContainsFunc(ttsVoiceCatalog, func(v ttsCatalogEntry) bool { return v.ID == id })
 }
 
 func searchTTSCatalog(args string) ([]ttsCatalogEntry, error) {

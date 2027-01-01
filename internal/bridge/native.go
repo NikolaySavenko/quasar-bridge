@@ -37,6 +37,7 @@ type Resolution struct {
 	Route  string
 	Answer string
 	speech string // Optional TTS text with markup, separate from the displayed answer.
+	voice  string // Optional TTS voice ID of the agent that answers.
 }
 type Resolver interface {
 	Resolve(context.Context, string) (Resolution, error)
@@ -796,6 +797,9 @@ func (n *Native) reply(p *nativeRequest, result Resolution) error {
 	if result.Route == "llm" {
 		voice = speechText(voice)
 		speech = speechText(speech)
+	}
+	if result.voice != "" {
+		speech = `<speaker voice="` + result.voice + `">` + speech
 	}
 	if p.streaming {
 		return n.finishDeferred(p, text, voice, speech)

@@ -46,12 +46,14 @@ type Agent struct {
 	// SystemPrompt falls back to Engine.SystemPrompt when empty.
 	SystemPrompt string
 	TTSMarkup    bool
+	// Voice is a TTS voice ID; empty keeps the speaker's own voice.
+	Voice string
 }
 
 // backend is the LLM stack that serves one llm-route request.
 type backend struct {
 	llm, assistant Completer
-	system         string
+	system, voice  string
 	ttsMarkup      bool
 }
 
@@ -66,7 +68,7 @@ func (e *Engine) backend(agent string) (backend, error) {
 	if a == nil {
 		return backend{}, fmt.Errorf("LLM agent %q is not configured", agent)
 	}
-	return backend{llm: a.LLM, assistant: a.Assistant, system: cmp.Or(a.SystemPrompt, e.SystemPrompt), ttsMarkup: a.TTSMarkup}, nil
+	return backend{llm: a.LLM, assistant: a.Assistant, system: cmp.Or(a.SystemPrompt, e.SystemPrompt), ttsMarkup: a.TTSMarkup, voice: a.Voice}, nil
 }
 
 type Engine struct {
@@ -272,6 +274,7 @@ func (e *Engine) fallback(ctx context.Context, text, agent string) (Resolution, 
 	if err != nil {
 		return r, err
 	}
+	r.voice = b.voice
 	if b.llm == nil && b.assistant == nil {
 		return r, errors.New("LLM is not configured")
 	}
