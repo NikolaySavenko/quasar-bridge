@@ -26,6 +26,7 @@ type llmAgentConfig struct {
 	APIKeyEnv       string         `json:"api_key_env,omitempty"`
 	SystemPrompt    string         `json:"system_prompt,omitempty"`
 	TTSMarkup       *bool          `json:"tts_markup,omitempty"`
+	Voice           string         `json:"voice,omitempty"`
 	AssistantTools  bool           `json:"assistant_tools,omitempty"`
 	MaxOutputTokens int            `json:"max_output_tokens,omitempty"`
 	ChatParameters  map[string]any `json:"chat_parameters,omitempty"`
@@ -62,6 +63,10 @@ func validateLLMAgents(cfg *config) error {
 		}
 		if a.APIKeyEnv != "" && !envName.MatchString(a.APIKeyEnv) {
 			return fail("api_key_env must be an environment variable name")
+		}
+		// An unknown voice makes synthesis fail and leaves the speaker stuck.
+		if a.Voice != "" && !assistant.KnownVoice(a.Voice) {
+			return fail("voice is not in the TTS voice catalog")
 		}
 		if a.MaxOutputTokens == 0 {
 			a.MaxOutputTokens = cfg.LLMMaxOutputTokens
@@ -110,7 +115,7 @@ func newEngineAgents(cfg config, tools *assistant.Tools) map[string]*bridge.Agen
 			}
 		}
 		client := &llm.Client{BaseURL: a.BaseURL, Model: a.Model, APIKey: key, API: a.API, MaxOutputTokens: a.MaxOutputTokens, ChatParameters: a.ChatParameters}
-		agent := &bridge.Agent{LLM: client, SystemPrompt: a.SystemPrompt, TTSMarkup: cfg.LLMTTSMarkup}
+		agent := &bridge.Agent{LLM: client, SystemPrompt: a.SystemPrompt, TTSMarkup: cfg.LLMTTSMarkup, Voice: a.Voice}
 		if a.TTSMarkup != nil {
 			agent.TTSMarkup = *a.TTSMarkup
 		}

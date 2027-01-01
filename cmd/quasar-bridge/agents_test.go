@@ -18,7 +18,7 @@ const agentConfigBody = `{
   "llm_max_output_tokens": 2048,
   "llm_agents": {
     "jarvis": {"base_url": "http://hermes.lan:8642/v1", "model": "hermes-agent", "api_key_env": "QUASAR_AGENT_JARVIS_API_KEY", "tts_markup": false},
-    "friday": {"base_url": "https://llm.example.invalid/v1", "model": "other", "api": "responses", "system_prompt": "Ты Пятница."}
+    "friday": {"base_url": "https://llm.example.invalid/v1", "model": "other", "api": "responses", "system_prompt": "Ты Пятница.", "voice": "jane"}
   },
   "routing": {"default_route": "yandex", "rules": [
     {"name": "jarvis", "route": "llm", "agent": "jarvis", "match": {"wake_words": ["джарвис"]}},
@@ -72,6 +72,7 @@ func TestReadConfigRejectsInvalidLLMAgents(t *testing.T) {
 		"missing model":                   `{"llm_agents":{"a":{"base_url":"http://h/v1"}}}`,
 		"chatgpt api":                     `{"llm_agents":{"a":{` + ok + `,"api":"chatgpt"}}}`,
 		"api_key_env is not a name":       `{"llm_agents":{"a":{` + ok + `,"api_key_env":"my key"}}}`,
+		"voice outside the catalog":       `{"llm_agents":{"a":{` + ok + `,"voice":"filipp"}}}`,
 		"negative max_output_tokens":      `{"llm_agents":{"a":{` + ok + `,"max_output_tokens":-1}}}`,
 		"chat_parameters with responses":  `{"llm_agents":{"a":{` + ok + `,"api":"responses","chat_parameters":{"temperature":0.2}}}}`,
 		"unsupported chat parameter":      `{"llm_agents":{"a":{` + ok + `,"chat_parameters":{"tools":[]}}}}`,
@@ -115,6 +116,9 @@ func TestNewEngineAgents(t *testing.T) {
 	}
 	if jarvis.TTSMarkup || !friday.TTSMarkup {
 		t.Fatalf("tts_markup: jarvis=%v friday=%v", jarvis.TTSMarkup, friday.TTSMarkup)
+	}
+	if jarvis.Voice != "" || friday.Voice != "jane" {
+		t.Fatalf("voice: jarvis=%q friday=%q", jarvis.Voice, friday.Voice)
 	}
 	if jarvis.Assistant != nil || friday.SystemPrompt != "Ты Пятница." {
 		t.Fatalf("unexpected agent: %+v %+v", jarvis, friday)
