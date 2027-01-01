@@ -131,6 +131,40 @@ func TestPicoClientAuthAndTimeout(t *testing.T) {
 	}
 }
 
+// The reader may drop its error once the context is done, so the wait itself has
+// to watch the context. Many calls at once make that race certain to show.
+func TestPicoClientReturnsWhenContextEnds(t *testing.T) {
+	silent := picoTestServer(t, func(conn *websocket.Conn, r *http.Request) {
+		_, _, _ = conn.Read(context.Background())
+		_, _, _ = conn.Read(context.Background())
+	})
+	const calls = 32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 2*calls)
+	for range calls {
+		for _, timeout := range []time.Duration{300 * time.Millisecond, time.Minute} {
+			go func() {
+				client := &PicoClient{URL: picoWSURL(silent), Token: "secret-token", Timeout: timeout}
+				_, err := client.Complete(ctx, []Message{{Role: "user", Content: "привет"}}, false)
+				done <- err
+			}()
+		}
+	}
+	time.AfterFunc(600*time.Millisecond, cancel)
+	deadline := time.After(10 * time.Second)
+	for i := range 2 * calls {
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("expected an error without an answer")
+			}
+		case <-deadline:
+			t.Fatalf("%d of %d calls never returned", 2*calls-i, 2*calls)
+		}
+	}
+}
+
 func TestPicoSpeech(t *testing.T) {
 	cases := map[string]string{
 		"**Жирный** текст":                       "Жирный текст",
