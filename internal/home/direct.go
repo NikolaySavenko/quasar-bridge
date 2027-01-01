@@ -2,6 +2,7 @@ package home
 
 import (
 	"context"
+	"encoding/json/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -272,4 +273,18 @@ func (c *Controller) directSetpointPlan(text string) (Plan, Entity, bool) {
 		return Plan{}, Entity{}, false
 	}
 	return matchSetpointEntity(text, entities)
+}
+
+// running reads the current state; any doubt leaves the command to the planner.
+func (c *Controller) running(ctx context.Context, id string) bool {
+	raw, err := c.Tools.Call(ctx, "ha_get_state", map[string]any{"entity_id": id, "fields": []string{"entity_id", "state"}})
+	if err != nil {
+		return false
+	}
+	var result struct {
+		Data struct {
+			State string `json:"state"`
+		} `json:"data"`
+	}
+	return json.Unmarshal(raw, &result) == nil && !slices.Contains([]string{"", "off", "unavailable", "unknown"}, result.Data.State)
 }

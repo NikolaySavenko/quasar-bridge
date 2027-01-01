@@ -3,6 +3,9 @@ package home
 import (
 	"context"
 	"encoding/json/jsontext"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,7 +86,7 @@ func TestDirectSetpointExecutesWithoutLLMAndConfirmsTargetTemperature(t *testing
 				return jsontext.Value(`{"success":true}`), nil
 			case "ha_get_state":
 				stateReads++
-				if stateReads == 1 {
+				if stateReads <= 2 {
 					return jsontext.Value(`{"data":{"state":"heat","attributes":{"temperature":38}}}`), nil
 				}
 				return jsontext.Value(`{"data":{"state":"heat","attributes":{"temperature":41}}}`), nil
@@ -112,7 +115,57 @@ func TestDirectSetpointExecutesWithoutLLMAndConfirmsTargetTemperature(t *testing
 	if gotWait != false {
 		t.Fatalf("expected wait=false for climate.set_temperature, got %#v", gotWait)
 	}
-	if stateReads != 2 {
+	if stateReads != 3 {
 		t.Fatalf("expected setpoint confirmation poll to read updated temperature, got %d reads", stateReads)
+	}
+}
+
+// The index can name a device that is hidden from Assist or was switched off
+// since the last refresh. Both commands must go on to the planner.
+func TestDirectFallsBackToPlannerWhenTheIndexIsNotEnough(t *testing.T) {
+	entities := []Entity{
+		{ID: "switch.lamp", Name: "Торшер", State: "off"},
+		{ID: "light.lamp", Name: "Торшер в гостиной", State: "off"},
+		{ID: "climate.ac", Name: "Кондиционер", State: "heat"},
+	}
+	for _, tc := range []struct {
+		name, text, plan string
+		want             []string
+	}{
+		{"hidden device", "включи торшер", `{"domain":"light","service":"turn_on","entity_id":"light.lamp","data":{}}`, []string{"light.turn_on light.lamp"}},
+		{"switched off since refresh", "поставь кондиционер на 22", `{"domain":"climate","service":"turn_on","entity_id":"climate.ac","data":{}},{"domain":"climate","service":"set_temperature","entity_id":"climate.ac","data":{"temperature":22}}`, []string{"climate.turn_on climate.ac", "climate.set_temperature climate.ac"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := map[string]string{"switch.lamp": "off", "light.lamp": "off", "climate.ac": "off"}
+			var actions []string
+			c := &Controller{Direct: true, Tools: toolFunc(func(_ context.Context, name string, args map[string]any) (jsontext.Value, error) {
+				id, _ := args["entity_id"].(string)
+				switch name {
+				case "ha_search":
+					var found []string
+					for _, e := range entities {
+						if strings.HasPrefix(e.ID, args["domain_filter"].(string)+".") {
+							found = append(found, fmt.Sprintf(`{"entity_id":%q,"friendly_name":%q,"state":%q}`, e.ID, e.Name, state[e.ID]))
+						}
+					}
+					return jsontext.Value(`{"entities":[` + strings.Join(found, ",") + `]}`), nil
+				case "ha_get_entity_exposure":
+					return jsontext.Value(fmt.Sprintf(`{"exposed_to":{"conversation":%t}}`, id != "switch.lamp")), nil
+				case "ha_call_service":
+					actions = append(actions, fmt.Sprintf("%s.%s %s", args["domain"], args["service"], id))
+					state[id] = "on"
+					return jsontext.Value(`{"success":true}`), nil
+				case "ha_get_state":
+					return jsontext.Value(fmt.Sprintf(`{"data":{"state":%q,"attributes":{"temperature":22}}}`, state[id])), nil
+				}
+				return jsontext.Value(`{"success":true}`), nil
+			}), Planner: plannerFunc(func(context.Context, []llm.Message, bool) (string, error) {
+				return `{"answer":"","actions":[` + tc.plan + `]}`, nil
+			})}
+			c.setNameIndex(entities)
+			if _, err := c.Handle(t.Context(), tc.text); err != nil || !slices.Equal(actions, tc.want) {
+				t.Fatalf("actions = %q, err = %v, want %q", actions, err, tc.want)
+			}
+		})
 	}
 }

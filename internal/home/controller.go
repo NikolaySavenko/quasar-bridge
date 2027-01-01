@@ -182,12 +182,18 @@ func (c *Controller) HandleDialogue(ctx context.Context, text string, history []
 		return "", err
 	}
 	if c.Direct {
-		if plan, e, ok := c.directSetpointPlan(text); ok {
-			return c.execute(ctx, plan, map[string]Entity{e.ID: e})
+		plan, e, ok := c.directSetpointPlan(text)
+		if ok {
+			// The index may be minutes old; a device that is off now needs the planner's turn_on.
+			ok = c.running(ctx, e.ID)
+		} else if len(history) == 0 {
+			plan, e, ok = c.directOnOffPlan(text)
 		}
-		if len(history) == 0 {
-			if plan, e, ok := c.directOnOffPlan(text); ok {
-				return c.execute(ctx, plan, map[string]Entity{e.ID: e})
+		if ok {
+			answer, err := c.execute(ctx, plan, map[string]Entity{e.ID: e})
+			// Nothing has run yet, so the planner can still pick an exposed device.
+			if !errors.Is(err, errNotExposed) {
+				return answer, err
 			}
 		}
 	}
@@ -300,7 +306,10 @@ func (c *Controller) HandleDialogue(ctx context.Context, text string, history []
 	return c.execute(ctx, plan, known)
 }
 
-var setpointPollInterval = 250 * time.Millisecond
+var (
+	setpointPollInterval = 250 * time.Millisecond
+	errNotExposed        = errors.New("home target is not exposed to Assist")
+)
 
 func (c *Controller) execute(ctx context.Context, plan Plan, known map[string]Entity) (string, error) {
 	// Validate the entire plan before the first physical action.
@@ -363,7 +372,7 @@ func (c *Controller) execute(ctx context.Context, plan Plan, known map[string]En
 			return "", err
 		}
 		if !visible {
-			return "", errors.New("home target is not exposed to Assist")
+			return "", errNotExposed
 		}
 	}
 	allConfirmed := true
