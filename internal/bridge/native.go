@@ -693,6 +693,7 @@ func (n *Native) maybeResolve(p *nativeRequest) {
 				slog.Warn("native_diagnostics_failed", "request", requestTag(p.id), "error", err)
 				result.Answer = "Не удалось изменить сетевой доступ к веб-интерфейсу. Проверьте журнал Quasar Bridge."
 			} else if result.Route == "home" {
+				slog.Warn("native_home_failed", "request", requestTag(p.id), "error", err)
 				result.Answer = "Не удалось подтвердить выполнение команды в умном доме."
 			} else if result.Route == "command" {
 				result.Answer = "Не удалось получить ответ от внешней команды."

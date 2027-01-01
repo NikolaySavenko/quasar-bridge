@@ -149,7 +149,7 @@ func toolResult(name string, raw jsontext.Value) (jsontext.Value, error) {
 		}
 		joined := strings.Join(detail, " ")
 		if len(joined) > 512 {
-			joined = joined[:512] + "…"
+			joined = strings.ToValidUTF8(joined[:512], "") + "…"
 		}
 		if joined != "" {
 			return nil, fmt.Errorf("Home Assistant tool %s failed: %s", name, joined)
