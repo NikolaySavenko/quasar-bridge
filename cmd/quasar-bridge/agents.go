@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/skrashevich/quasar-bridge/internal/assistant"
 	"github.com/skrashevich/quasar-bridge/internal/bridge"
@@ -30,6 +31,9 @@ type llmAgentConfig struct {
 	AssistantTools  bool           `json:"assistant_tools,omitempty"`
 	MaxOutputTokens int            `json:"max_output_tokens,omitempty"`
 	ChatParameters  map[string]any `json:"chat_parameters,omitempty"`
+	// SessionID names the PicoClaw session for api "pico"; empty means
+	// "bridge-<agent>", so each agent keeps its own dialogue.
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // llmAgents maps an agent name, as used by routing rules, to its backend.
@@ -49,17 +53,35 @@ func validateLLMAgents(cfg *config) error {
 		if !bridge.ValidAgentName(name) {
 			return fmt.Errorf("llm_agents: invalid agent name %q", name)
 		}
-		if !validEndpoint(a.BaseURL, "http", "https") {
-			return fail("invalid base_url")
-		}
-		if a.Model == "" {
-			return fail("model is required")
-		}
 		if a.API == "" {
 			a.API = "chat_completions"
 		}
-		if a.API != "chat_completions" && a.API != "responses" {
-			return fail("api must be chat_completions or responses")
+		switch a.API {
+		case "chat_completions", "responses":
+			if !validEndpoint(a.BaseURL, "http", "https") {
+				return fail("invalid base_url")
+			}
+			if a.Model == "" {
+				return fail("model is required")
+			}
+		case "pico":
+			if !validEndpoint(a.BaseURL, "ws", "wss") {
+				return fail("api pico requires a ws or wss base_url")
+			}
+			if a.SessionID == "" {
+				a.SessionID = "bridge-" + name
+			}
+			if strings.ContainsAny(a.SessionID, " 	\r\n") {
+				return fail("session_id must not contain spaces")
+			}
+			if a.SystemPrompt != "" {
+				return fail("system_prompt is not supported with api pico")
+			}
+			if a.AssistantTools {
+				return fail("assistant_tools is not supported with api pico")
+			}
+		default:
+			return fail("api must be chat_completions, responses or pico")
 		}
 		if a.APIKeyEnv != "" && !envName.MatchString(a.APIKeyEnv) {
 			return fail("api_key_env must be an environment variable name")
@@ -114,15 +136,20 @@ func newEngineAgents(cfg config, tools *assistant.Tools) map[string]*bridge.Agen
 				slog.Warn("llm agent api_key_env is not set; requests are sent without a key", "agent", name, "env", a.APIKeyEnv)
 			}
 		}
-		client := &llm.Client{BaseURL: a.BaseURL, Model: a.Model, APIKey: key, API: a.API, MaxOutputTokens: a.MaxOutputTokens, ChatParameters: a.ChatParameters}
-		agent := &bridge.Agent{LLM: client, SystemPrompt: a.SystemPrompt, TTSMarkup: cfg.LLMTTSMarkup, Voice: a.Voice}
+		backend := &bridge.Agent{SystemPrompt: a.SystemPrompt, TTSMarkup: cfg.LLMTTSMarkup, Voice: a.Voice}
 		if a.TTSMarkup != nil {
-			agent.TTSMarkup = *a.TTSMarkup
+			backend.TTSMarkup = *a.TTSMarkup
 		}
-		if a.AssistantTools && tools != nil {
-			agent.Assistant = &assistant.Agent{Client: client, Tools: tools, SystemPrompt: cfg.AssistantTools.SystemPrompt, MaxRounds: cfg.AssistantTools.MaxRounds, MaxCalls: cfg.AssistantTools.MaxCalls}
+		if a.API == "pico" {
+			backend.LLM = &llm.PicoClient{URL: a.BaseURL, Token: key, SessionID: a.SessionID}
+		} else {
+			client := &llm.Client{BaseURL: a.BaseURL, Model: a.Model, APIKey: key, API: a.API, MaxOutputTokens: a.MaxOutputTokens, ChatParameters: a.ChatParameters}
+			backend.LLM = client
+			if a.AssistantTools && tools != nil {
+				backend.Assistant = &assistant.Agent{Client: client, Tools: tools, SystemPrompt: cfg.AssistantTools.SystemPrompt, MaxRounds: cfg.AssistantTools.MaxRounds, MaxCalls: cfg.AssistantTools.MaxCalls}
+			}
 		}
-		agents[name] = agent
+		agents[name] = backend
 	}
 	return agents
 }

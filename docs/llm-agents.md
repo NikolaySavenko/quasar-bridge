@@ -49,8 +49,8 @@
 
 | Поле агента | Значение |
 | --- | --- |
-| `base_url`, `model` | Обязательные. Адрес OpenAI-совместимого API (`http` или `https`) и модель. |
-| `api` | `chat_completions` (по умолчанию) или `responses`. Подписка ChatGPT для агентов не поддерживается. |
+| `base_url`, `model` | Для OpenAI-совместимых API обязательные: адрес (`http` или `https`) и модель. Для `api: "pico"` — только `base_url` (`ws` или `wss`), `model` не нужен. |
+| `api` | `chat_completions` (по умолчанию), `responses` или `pico` (агент PicoClaw через его Pico-канал). Подписка ChatGPT для агентов не поддерживается. |
 | `api_key_env` | Имя переменной окружения с ключом: заглавные латинские буквы, цифры и `_`. Не задано — запросы без ключа. |
 | `system_prompt` | Не задано — берётся `llm_system_prompt`, а если и он пуст, встроенный. |
 | `tts_markup` | Не задано — берётся `llm_tts_markup`. |
@@ -58,8 +58,11 @@
 | `max_output_tokens` | Не задано — берётся `llm_max_output_tokens`. |
 | `chat_parameters` | Только для `chat_completions`; допустимы те же параметры, что у `llm_chat_parameters`. Основные параметры не наследуются. |
 | `assistant_tools` | `true` даёт агенту инструменты Bridge (веб, история, настройки и т. д.). Требует `assistant_tools.enabled`. По умолчанию агент отвечает без инструментов Bridge. |
+| `session_id` | Только для `api: "pico"`: имя сессии PicoClaw, в которой агент хранит историю разговора. По умолчанию `bridge-<имя агента>`, у каждого агента своя. Без пробелов. |
 
 `llm_reasoning_effort` и `llm_hosted_tools` на агентов не распространяются.
+
+Агенту PicoClaw поля `model`, `system_prompt`, `chat_parameters`, `max_output_tokens` и `assistant_tools` не подходят: его промпт и инструменты задаются в самом PicoClaw (`AGENT.md`), поэтому `system_prompt` и `assistant_tools` с `api: "pico"` отклоняются при загрузке, а `chat_parameters` — как и для остальных не-`chat_completions` агентов.
 
 Имя агента: от 1 до 32 символов `a-z`, `0-9`, `_`, `-`, первый символ — буква или цифра.
 Поле `agent` допустимо только в правиле с `route: "llm"`, иначе конфигурация
@@ -119,6 +122,40 @@
 выбранного агента. Изменение правил, в том числе смена `agent` на другого
 существующего агента, применяется без перезапуска. Изменение самого `llm_agents`
 требует перезапуска.
+
+## Пример: агент PicoClaw
+
+Агент [PicoClaw](https://github.com/sipeed/picoclaw) доступен через его канал
+`pico` (WebSocket `/pico/ws`). В PicoClaw нужно включить этот канал и открыть его
+порт для Bridge; токен канала задаётся в `.security.yml` PicoClaw, а в
+`config.json` станции на него ссылается `api_key_env`:
+
+```json
+{
+  "llm_agents": {
+    "orion": {
+      "base_url": "ws://192.168.1.10:18790/pico/ws",
+      "api": "pico",
+      "api_key_env": "QUASAR_AGENT_ORION_TOKEN",
+      "voice": "ermil",
+      "tts_markup": false
+    }
+  },
+  "routing": {
+    "rules": [
+      {"name": "orion", "route": "llm", "agent": "orion", "match": {"contains_any": ["орион"]}}
+    ]
+  }
+}
+```
+
+Каждый вопрос — отдельное соединение с PicoClaw: Bridge отправляет только текст
+последнего вопроса, а историю разговора PicoClaw хранит сам в сессии
+`session_id`. Поэтому и контекст агента живёт в PicoClaw: «начни новый разговор»
+сбрасывает контекст Bridge, но не сессию PicoClaw. Ответ приходит обычным
+сообщением Pico-протокола; служебные сообщения (размышления, вызовы
+инструментов, заглушка «печатает») пропускаются, а Markdown (`**`, `` ` ``,
+ссылки, заголовки) вычищается перед озвучкой. Время ожидания ответа — 90 секунд.
 
 ## Пример: агент Hermes
 

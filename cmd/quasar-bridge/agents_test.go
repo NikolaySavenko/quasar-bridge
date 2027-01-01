@@ -78,6 +78,11 @@ func TestReadConfigRejectsInvalidLLMAgents(t *testing.T) {
 		"unsupported chat parameter":      `{"llm_agents":{"a":{` + ok + `,"chat_parameters":{"tools":[]}}}}`,
 		"tools without assistant_tools":   `{"llm_agents":{"a":{` + ok + `,"assistant_tools":true}}}`,
 		"unknown member":                  `{"llm_agents":{"a":{` + ok + `,"api_key":"secret"}}}`,
+		"pico with http base_url":         `{"llm_agents":{"a":{"base_url":"http://h/pico/ws","api":"pico"}}}`,
+		"pico with system_prompt":         `{"llm_agents":{"a":{"base_url":"ws://h/pico/ws","api":"pico","system_prompt":"Ты Орион."}}}`,
+		"pico session_id with a space":    `{"llm_agents":{"a":{"base_url":"ws://h/pico/ws","api":"pico","session_id":"bridge orion"}}}`,
+		"pico with assistant_tools":       `{"llm_agents":{"a":{"base_url":"ws://h/pico/ws","api":"pico","assistant_tools":true}}}`,
+		"pico with chat_parameters":       `{"llm_agents":{"a":{"base_url":"ws://h/pico/ws","api":"pico","chat_parameters":{"temperature":0.2}}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := readConfig(configFile(t, body))
@@ -122,6 +127,30 @@ func TestNewEngineAgents(t *testing.T) {
 	}
 	if jarvis.Assistant != nil || friday.SystemPrompt != "Ты Пятница." {
 		t.Fatalf("unexpected agent: %+v %+v", jarvis, friday)
+	}
+}
+
+func TestPicoAgentConfig(t *testing.T) {
+	t.Setenv("QUASAR_AGENT_ORION_TOKEN", "pico-token")
+	body := `{"llm_agents":{"orion":{"base_url":"ws://192.168.1.10:18790/pico/ws","api":"pico","api_key_env":"QUASAR_AGENT_ORION_TOKEN","voice":"ermil"}}}`
+	cfg, err := readConfig(configFile(t, body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orion := cfg.LLMAgents["orion"]
+	if orion.API != "pico" || orion.SessionID != "bridge-orion" || orion.Model != "" || orion.MaxOutputTokens != 4096 {
+		t.Fatalf("pico agent: %+v", orion)
+	}
+	agents := newEngineAgents(cfg, nil)
+	client, ok := agents["orion"].LLM.(*llm.PicoClient)
+	if !ok || client.URL != "ws://192.168.1.10:18790/pico/ws" || client.Token != "pico-token" || client.SessionID != "bridge-orion" {
+		t.Fatalf("pico client: %+v", agents["orion"].LLM)
+	}
+	if got := agents["orion"].Voice; got != "ermil" {
+		t.Fatalf("voice = %q", got)
+	}
+	if agents["orion"].TTSMarkup != cfg.LLMTTSMarkup {
+		t.Fatal("tts_markup default lost")
 	}
 }
 
