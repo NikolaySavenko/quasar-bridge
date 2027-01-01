@@ -2,13 +2,16 @@ package home
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestMCPReadsSSEStructuredResultAndRejectsToolErrors(t *testing.T) {
@@ -154,5 +157,16 @@ func TestMCPDoesNotRetryProtocolFailures(t *testing.T) {
 	}
 	if toolCalls != 1 {
 		t.Fatalf("tool calls = %d, want 1 (no retry for protocol-level failures)", toolCalls)
+	}
+}
+
+func TestToolErrorDetailKeepsWholeLetters(t *testing.T) {
+	// Cyrillic letters take two bytes, so one of these two cuts falls inside a letter.
+	for _, pad := range []string{"", "a"} {
+		raw := `{"isError":true,"content":[{"type":"text","text":"` + pad + strings.Repeat("я", 400) + `"}]}`
+		_, err := toolResult("ha_search", jsontext.Value(raw))
+		if err == nil || !utf8.ValidString(err.Error()) || !strings.HasSuffix(err.Error(), "я…") {
+			t.Fatalf("error=%q", err)
+		}
 	}
 }

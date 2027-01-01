@@ -25,44 +25,51 @@ func (w musicLogWriter) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
-func TestNativeMusicFailureDoesNotBlameModelOrPlayQueuedAudio(t *testing.T) {
-	logs := make(musicLogWriter, 64)
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-	n, _, down := soundSession(t, resolverFunc(func(ctx context.Context, _ string) (Resolution, error) {
-		if err := sound.Play(ctx, sound.Request{URL: "https://audio.example/song.mp3"}); err != nil {
-			t.Fatal(err)
-		}
-		return Resolution{Route: "music"}, errors.New("cannotfetchpage")
-	}))
-	defer n.Close()
-	if err := n.Client(t.Context(), websocket.MessageBinary, soundInput("music-failure")); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		f := nextSoundFrame(t, down)
-		if r := f.Server.GetEvent().GetAliceResponse(); r != nil {
-			if len(r.GetResponse().GetDirectives()) != 0 || r.GetVoiceResponse().GetOutputSpeech().GetText() != "Не удалось включить музыку с этой страницы." {
-				t.Fatalf("response=%v", r)
+func TestNativeFailureLogsCauseWithoutBlamingModelOrPlayingQueuedAudio(t *testing.T) {
+	for _, tc := range []struct{ route, answer string }{
+		{"music", "Не удалось включить музыку с этой страницы."},
+		{"home", "Не удалось подтвердить выполнение команды в умном доме."},
+	} {
+		t.Run(tc.route, func(t *testing.T) {
+			logs := make(musicLogWriter, 64)
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			n, _, down := soundSession(t, resolverFunc(func(ctx context.Context, _ string) (Resolution, error) {
+				if err := sound.Play(ctx, sound.Request{URL: "https://audio.example/song.mp3"}); err != nil {
+					t.Fatal(err)
+				}
+				return Resolution{Route: tc.route}, errors.New("cannotfetchpage")
+			}))
+			defer n.Close()
+			if err := n.Client(t.Context(), websocket.MessageBinary, soundInput("music-failure")); err != nil {
+				t.Fatal(err)
 			}
-			break
-		}
+			for {
+				f := nextSoundFrame(t, down)
+				if r := f.Server.GetEvent().GetAliceResponse(); r != nil {
+					if len(r.GetResponse().GetDirectives()) != 0 || r.GetVoiceResponse().GetOutputSpeech().GetText() != tc.answer {
+						t.Fatalf("response=%v", r)
+					}
+					break
+				}
+			}
+			for len(logs) > 0 {
+				var event struct {
+					Message string `json:"msg"`
+					Request string `json:"request"`
+					Error   string `json:"error"`
+				}
+				if err := json.Unmarshal([]byte(<-logs), &event); err != nil {
+					t.Fatal(err)
+				}
+				if event.Message == "native_"+tc.route+"_failed" && event.Error == "cannotfetchpage" && event.Request != "" && event.Request != "music-failure" {
+					return
+				}
+			}
+			t.Fatal("failure cause is missing from diagnostics")
+		})
 	}
-	for len(logs) > 0 {
-		var event struct {
-			Message string `json:"msg"`
-			Request string `json:"request"`
-			Error   string `json:"error"`
-		}
-		if err := json.Unmarshal([]byte(<-logs), &event); err != nil {
-			t.Fatal(err)
-		}
-		if event.Message == "native_music_failed" && event.Error == "cannotfetchpage" && event.Request != "" && event.Request != "music-failure" {
-			return
-		}
-	}
-	t.Fatal("music failure cause is missing from diagnostics")
 }
 
 func TestPlayerStateTypedAndRaw(t *testing.T) {
