@@ -180,6 +180,11 @@ func (c *PicoClient) readAnswer(ctx context.Context, conn *websocket.Conn) (stri
 		select {
 		case <-settle:
 			return finish()
+		case <-ctx.Done():
+			if haveContent {
+				return finish()
+			}
+			return "", errors.New("pico answer timed out")
 		case f := <-frames:
 			if f.err != nil {
 				if haveContent {
