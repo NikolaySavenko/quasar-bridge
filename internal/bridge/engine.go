@@ -418,7 +418,9 @@ func (e *Engine) Decide(ctx context.Context, text string) (decision RouteDecisio
 		}
 		return d
 	}
-	if len(snapshot.Messages) > 0 && (awaitingHomeReply || dialogue.IsFollowup(text)) {
+	// Speech right after an agent's answer is meant for that agent.
+	autoListen, _ := ctx.Value(autoListenKey{}).(bool)
+	if len(snapshot.Messages) > 0 && (awaitingHomeReply || dialogue.IsFollowup(text) || autoListen && snapshot.Agent != "") {
 		return RouteDecision{Route: snapshot.Route, Agent: snapshot.Agent, Source: "dialogue"}
 	}
 	if !p.classifierEnabled {

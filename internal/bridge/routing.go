@@ -79,6 +79,10 @@ type compiledRule struct {
 
 type wakewordTagKey struct{}
 
+// autoListenKey marks speech heard because the speaker kept listening after an
+// answer, without a wake word or a button.
+type autoListenKey struct{}
+
 // station-wakeword derives EventSource.Id from this namespace and the exact word ID.
 var stationWakewordNamespace = uuid.MustParse("95fb5d06-1707-4f93-a956-0c306fe57e1b")
 

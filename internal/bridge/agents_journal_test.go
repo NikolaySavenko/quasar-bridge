@@ -113,11 +113,17 @@ func boolText(v bool) string {
 	return "false"
 }
 
-// A routed request reports its agent to the journal before the answer is produced.
+// A routed request reports its agent to the journal before the answer is produced,
+// and the agent keeps the conversation only while the speaker listens on its own.
 func TestNativeReportsTheAgentOfAWakewordRequest(t *testing.T) {
 	const jarvis = "1fb379a3-a415-567d-9bc5-977cd44928b3" // station-wakeword tag of "джарвис"
 	var main, agent recorded
 	e := newAgentEngine(t, &main, &agent)
+	cfg := agentRouting()
+	cfg.Rules = append(cfg.Rules, RoutingRule{Name: "weather", Route: "yandex", Match: RoutingMatch{ContainsAny: []string{"погода"}}})
+	if err := e.SetRouting(cfg); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	send := func(context.Context, websocket.MessageType, []byte) error { return nil }
@@ -128,13 +134,29 @@ func TestNativeReportsTheAgentOfAWakewordRequest(t *testing.T) {
 	n.OnAgent = func(id, name string) { agents <- [2]string{id, name} }
 	n.OnRoute = func(id, route string) { routes <- [2]string{id, route} }
 
-	for _, tc := range []struct{ id, tag, route, agent string }{
-		{"tagged", jarvis, "llm", "jarvis"},
-		{"plain", "", "llm", ""},
+	const (
+		click   = eventsource.TEventSource_Click
+		spotter = eventsource.TEventSource_Spotter
+		auto    = eventsource.TEventSource_AutoListen
+		lazy    = eventsource.TEventSource_LazyAutoListen
+	)
+	for _, tc := range []struct {
+		id, tag            string
+		event              eventsource.TEventSource_EEvent
+		text, route, agent string
+	}{
+		{"tagged", jarvis, click, "расскажи про Рим", "llm", "jarvis"},
+		{"auto-listen", "", auto, "какие там музеи", "llm", "jarvis"},
+		{"lazy-auto-listen", "", lazy, "сколько стоит билет", "llm", "jarvis"},
+		{"rule-wins", "", auto, "какая там погода", "yandex", ""},
+		{"after-rule", "", auto, "какие там музеи", "llm", ""},
+		{"tagged-again", jarvis, click, "расскажи про Рим", "llm", "jarvis"},
+		{"stock-word", "", spotter, "какие там музеи", "llm", ""},
 	} {
 		req := &request.TAliceRequestProto{Request: &request.TAliceRequestProto_TRequest{Event: &common.TEvent{}}}
+		req.EventSource = &eventsource.TEventSource{Event: tc.event}
 		if tc.tag != "" {
-			req.EventSource = &eventsource.TEventSource{Id: new(tc.tag)}
+			req.EventSource.Id = new(tc.tag)
 		}
 		input := &client.TClientMessage_TEvent{Header: &header.TEventHeader{MessageId: tc.id}, Event: &client.TClientMessage_TEvent_VoiceInput{VoiceInput: req}}
 		if err := n.Client(ctx, websocket.MessageBinary, aa(&client.TClientMessage{Message: &client.TClientMessage_Event{Event: input}})); err != nil {
@@ -144,7 +166,7 @@ func TestNativeReportsTheAgentOfAWakewordRequest(t *testing.T) {
 			Header: &header.TEventHeader{RefMessageId: tc.id},
 			Event: &server.TServerMessage_TEvent_AsrResult{AsrResult: &asr.TAsrResult{
 				EndOfUtt:    new(true),
-				Recognition: []*recognition.TAsrRecognition{{Normalized: new("расскажи про Рим")}},
+				Recognition: []*recognition.TAsrRecognition{{Normalized: new(tc.text)}},
 			}},
 		}
 		if err := n.Server(ctx, websocket.MessageBinary, aa(&server.TServerMessage{Message: &server.TServerMessage_Event{Event: result}})); err != nil {
